@@ -11,12 +11,14 @@
 # INSTALL (as root, so the `sudo docker` calls below never hit an
 # interactive password prompt under cron):
 #   sudo crontab -e
-#   0 2 2 * * /home/ubuntu/rankme/scripts/cron-dblp-import.sh >> /var/log/rankme-dblp-cron.log 2>&1
+#   0 2 2,5,10 * * /home/ubuntu/rankme/scripts/cron-dblp-import.sh /home/ubuntu/rankme >> /var/log/rankme-dblp-cron.log 2>&1
 # Check it is installed with `sudo crontab -l`: without that line nothing
 # ever triggers the monthly update (the api has no scheduler of its own).
-# Day 2 at 02:00: a day's margin after Dagstuhl's own 1st-of-the-month
-# publish (so the current month's file is reliably already there), and
-# off-peak for the site's live traffic during the import.
+# Several days, not just the 2nd: Dagstuhl's "1st of the month" file is
+# really put online a day or two later, mid-morning (Sept 2 11:48, Nov 3
+# 09:01, Dec 2 08:40 UTC in 2026), so a single 02:00 run on the 2nd missed
+# it every time. The pre-check below makes a run with nothing new to import
+# exit without restarting anything; 02:00 keeps the import off-peak.
 #
 # USAGE:
 #   ./scripts/cron-dblp-import.sh [remote-app-dir] [api-container-name]
@@ -44,6 +46,27 @@ API_IMPORT_MEMORY_LIMIT=2G
 
 log() { echo "[$(date -Is)] $*"; }
 STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+# Pre-check, before restarting anything: is this month's Dagstuhl dump
+# online, and is it not already the one being served? Same URL as
+# api/src/admin.js's dagstuhlDumpUrls.
+SNAPSHOT_ID="$(date -u +%Y-%m)"
+MD5_URL="https://drops.dagstuhl.de/storage/artifacts/dblp/xml/$(date -u +%Y)/dblp-${SNAPSHOT_ID}-01.xml.gz.md5"
+REMOTE_MD5="$(curl -sf --max-time 60 "$MD5_URL" | awk '{print tolower($1)}' || true)"
+if ! [[ "$REMOTE_MD5" =~ ^[0-9a-f]{32}$ ]]; then
+  if [ "$(date -u +%-d)" -lt 10 ]; then
+    log "==> Dagstuhl has not published the ${SNAPSHOT_ID} dump yet ($MD5_URL); nothing to do, the next scheduled run will retry."
+    exit 0
+  fi
+  log "==> Dagstuhl still has no ${SNAPSHOT_ID} dump on the last scheduled day ($MD5_URL): the site keeps last month's data." >&2
+  exit 1
+fi
+SERVED_MD5="$(curl -sk --max-time 30 https://localhost/api/dblp/status | grep -o '"version":"[0-9a-f]*"' | cut -d'"' -f4 || true)"
+if [ "$REMOTE_MD5" = "$SERVED_MD5" ]; then
+  log "==> The ${SNAPSHOT_ID} dump ($REMOTE_MD5) is already imported; nothing to do."
+  exit 0
+fi
+log "==> New ${SNAPSHOT_ID} dump on Dagstuhl ($REMOTE_MD5, serving ${SERVED_MD5:-none}): importing."
 
 log "==> Bumping mongo to ${MONGO_IMPORT_CACHE_GB}GB cache / ${MONGO_IMPORT_MEMORY_LIMIT} limit, and api to ${API_IMPORT_MEMORY_LIMIT}, for the import"
 (cd "$REMOTE_DIR" && sudo env MONGO_CACHE_GB=$MONGO_IMPORT_CACHE_GB MONGO_MEMORY_LIMIT=$MONGO_IMPORT_MEMORY_LIMIT API_MEMORY_LIMIT=$API_IMPORT_MEMORY_LIMIT docker compose -f docker-compose.prod.yml up -d mongo api)
