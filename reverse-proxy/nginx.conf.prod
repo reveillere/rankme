@@ -40,9 +40,9 @@ http {
     # below sets $anubis_upstream and proxy_passes through it instead, so
     # it re-resolves lazily per request like every other upstream here.
 
-    # Front door: the first hop after the edge proxy (edge/Caddyfile, a
+    # Front door: the first hop after the edge proxy (Caddy, repository reveillere/vps-edge, a
     # separate compose project that owns ports 80/443 and every TLS cert on
-    # this box -- see edge/README.md). Until 2026-12 this block terminated
+    # this box -- see that repository's README). Until 2026-12 this block terminated
     # TLS itself and published 80/443 directly; it now listens on plain HTTP
     # on the shared `edge` docker network only, never published to the
     # host, so other sites can live on the same server without touching
@@ -106,7 +106,7 @@ http {
         # identify a client; X-TLS-SNI-Name/X-Http-Version feed its risk
         # signals). TLS and the client's HTTP version are now seen by Caddy,
         # not here, so those two are relayed from the headers Caddy sets
-        # (edge/Caddyfile) instead of nginx's own $ssl_server_name /
+        # (vps-edge's Caddyfile) instead of nginx's own $ssl_server_name /
         # $server_protocol, which would now always be empty / HTTP/1.1.
         location / {
             set $anubis_upstream anubis;

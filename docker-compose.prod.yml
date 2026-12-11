@@ -191,10 +191,10 @@ services:
           cpus: "0.5"
 
   # rankme's own nginx: no longer publishes 80/443 or holds any TLS cert
-  # (since 2026-12). The edge proxy (edge/docker-compose.yml, Caddy) owns
+  # (since 2026-12). The edge proxy (Caddy, repository reveillere/vps-edge) owns
   # the public ports and certs for every site on this box and reaches this
   # container on the shared external `edge` network under the alias
-  # `rankme-proxy` -- see edge/README.md. Create that network once with
+  # `rankme-proxy` -- see that repository's README. Create that network once with
   # `docker network create edge` before the first `up`.
   reverseproxy:
     <<: *common-service
@@ -233,7 +233,7 @@ volumes:
 
 networks:
   default:
-  # Shared with the edge proxy (edge/docker-compose.yml). External so that
+  # Shared with the edge proxy (reveillere/vps-edge). External so that
   # neither project owns it and either can be recreated on its own.
   edge:
     external: true
