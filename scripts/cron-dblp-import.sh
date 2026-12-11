@@ -105,7 +105,7 @@ if [ -z "$ADMIN_TOKEN" ]; then
 fi
 
 # https://rankme.fr pinned to 127.0.0.1 with --resolve, not plain
-# http://localhost: the edge proxy (Caddy, edge/Caddyfile) owns 443 and
+# http://localhost: the edge proxy (Caddy, repository reveillere/vps-edge) owns 443 and
 # routes by host name, so the request must carry rankme.fr as Host/SNI to
 # reach rankme at all, and plain http would only get Caddy's redirect to
 # https back (curl treats that as success, silently). --resolve keeps the

@@ -10,7 +10,7 @@ Five services, run with Docker Compose:
 
 | Service        | What it is                                              |
 |----------------|-----------------------------------------------------------|
-| `reverseproxy` | nginx — routes `/` to `front` and `/api/` to `api` (through Anubis in prod); TLS is terminated in front of it by the edge proxy (`edge/`) |
+| `reverseproxy` | nginx — routes `/` to `front` and `/api/` to `api` (through Anubis in prod); TLS is terminated in front of it by the edge proxy ([reveillere/vps-edge](https://github.com/reveillere/vps-edge)) |
 | `front`        | React (Vite) SPA — author search, publication list, stats/filters |
 | `api`          | Express — fetches/caches DBLP, HAL, CORE and SJR data, computes ranks |
 | `mongo`        | Durable store: CORE/SJR rank tables and DBLP venue-name lookups |
@@ -71,7 +71,7 @@ For ongoing backups (not a one-off dump), `scripts/backup-mongo.sh` wraps `mongo
 ./deploy.sh
 ```
 
-Creates the shared `edge` docker network, brings up `docker-compose.prod.yml`, then the edge proxy (`edge/`, Caddy). Caddy is the only container that publishes ports (80/443) and it obtains and renews the TLS certificates itself; rankme's `reverseproxy` is reached on the `edge` network only. `mongo`/`redis` are not reachable outside the Docker network. Hosting another site on the same server: see [`edge/README.md`](edge/README.md).
+Creates the shared `edge` docker network and brings up `docker-compose.prod.yml`. The edge proxy is a separate project ([reveillere/vps-edge](https://github.com/reveillere/vps-edge), Caddy) installed on its own: it is the only container that publishes ports (80/443) and it obtains and renews the TLS certificates itself; rankme's `reverseproxy` is reached on the `edge` network only. `mongo`/`redis` are not reachable outside the Docker network. Other sites on the same server live in their own repositories and are routed by that proxy, never through rankme.
 
 ## Environment
 
