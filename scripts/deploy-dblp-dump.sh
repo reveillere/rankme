@@ -172,21 +172,21 @@ for container in "$MONGO_CONTAINER" "$API_CONTAINER"; do
   fi
 done
 
-# https + -k, not plain http: nginx.conf.prod redirects any non-https
-# request to https (301, see its `if ($scheme != "https")` block) -- a
-# plain http:// call here got back that redirect page, not the actual API
-# response, silently (curl treats a 301 as success). -k skips cert
-# verification because the cert is issued for rankme.fr, not the
-# `localhost` name curl sends as Host/SNI here -- fine since this is
-# loopback traffic on the box itself, not going out over the network.
+# https://rankme.fr pinned to 127.0.0.1 with --resolve, not plain
+# http://localhost: the edge proxy (Caddy, edge/Caddyfile) owns 443 and
+# routes by host name, so the request must carry rankme.fr as Host/SNI to
+# reach rankme at all, and plain http would only get Caddy's redirect to
+# https back (curl treats that as success, silently). --resolve keeps the
+# traffic on the loopback instead of going out through public DNS. -k is
+# a safety net only: the certificate does match rankme.fr.
 echo "==> Triggering the import (POST /api/admin/venues)"
-ssh "$SSH_HOST" "curl -sk 'https://localhost/api/admin/venues' -H 'X-Admin-Token: $ADMIN_TOKEN'"
+ssh "$SSH_HOST" "curl -sk --resolve rankme.fr:443:127.0.0.1 'https://rankme.fr/api/admin/venues' -H 'X-Admin-Token: $ADMIN_TOKEN'"
 echo
 
 echo "==> Polling /api/dblp/status (every ${POLL_INTERVAL_S}s, up to ${POLL_TIMEOUT_S}s)"
 elapsed=0
 while [ "$elapsed" -lt "$POLL_TIMEOUT_S" ]; do
-  body="$(ssh "$SSH_HOST" "curl -sk https://localhost/api/dblp/status")"
+  body="$(ssh "$SSH_HOST" "curl -sk --resolve rankme.fr:443:127.0.0.1 https://rankme.fr/api/dblp/status")"
   echo "  [$(date +%H:%M:%S)] $body"
   case "$body" in
     *'"ready":true'*)

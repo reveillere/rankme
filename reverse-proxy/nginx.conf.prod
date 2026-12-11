@@ -40,29 +40,39 @@ http {
     # below sets $anubis_upstream and proxy_passes through it instead, so
     # it re-resolves lazily per request like every other upstream here.
 
-    # TLS-terminating front door: the only server block reachable from the
-    # internet (ports 80/443 are the only ones published in
-    # docker-compose.prod.yml). Everything real -- the site's own routing
-    # to front/api/grafana/analytics -- lives in the second server block
-    # below, listening on 8081, reachable only from other containers on
-    # this compose network (anubis included) and never published to the
-    # host. This split is Anubis's own documented nginx integration
-    # pattern: https://anubis.techaro.lol/docs/admin/environments/nginx.
+    # Front door: the first hop after the edge proxy (edge/Caddyfile, a
+    # separate compose project that owns ports 80/443 and every TLS cert on
+    # this box -- see edge/README.md). Until 2026-12 this block terminated
+    # TLS itself and published 80/443 directly; it now listens on plain HTTP
+    # on the shared `edge` docker network only, never published to the
+    # host, so other sites can live on the same server without touching
+    # rankme. Everything real -- the site's own routing to
+    # front/api/grafana/analytics -- still lives in the second server block
+    # below, listening on 8081, reachable only through Anubis. This split
+    # is Anubis's own documented nginx integration pattern:
+    # https://anubis.techaro.lol/docs/admin/environments/nginx.
     server {
         listen 80;
-        listen [::]:443 ssl ipv6only=on;
-        listen 443 ssl;
         server_name localhost;
 
         error_log  /var/log/nginx/error.log;
         access_log /var/log/nginx/access.log;
 
-        ssl_certificate /etc/letsencrypt/live/rankme.fr/fullchain.pem;
-        ssl_certificate_key /etc/letsencrypt/live/rankme.fr/privkey.pem;
-        ssl_protocols TLSv1.2 TLSv1.3;
-        ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
-        ssl_prefer_server_ciphers off;
+        # The real client IP arrives from Caddy in X-Forwarded-For (Caddy
+        # overwrites any client-supplied value, it trusts no upstream
+        # proxy). Anubis keys on X-Real-IP, set from $remote_addr below,
+        # so it must be the visitor and not the Caddy container. Trusting
+        # every private range is safe here: this port is never published,
+        # only containers on the compose/edge networks can reach it.
+        set_real_ip_from 10.0.0.0/8;
+        set_real_ip_from 172.16.0.0/12;
+        set_real_ip_from 192.168.0.0/16;
+        real_ip_header X-Forwarded-For;
+        real_ip_recursive on;
 
+        # Still sent from here (Caddy passes response headers through
+        # untouched), so rankme's security headers stay defined next to
+        # the app they protect, not in the shared edge proxy.
         add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header X-Frame-Options "DENY" always;
@@ -87,40 +97,25 @@ http {
         # unreachable through a browser.
         add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://dblp.org; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" always;
 
-        # Serves Let's Encrypt's HTTP-01 challenge files so certbot renew can
-        # run unattended (via the existing snap.certbot.renew.timer) instead
-        # of the DNS-manual flow this cert was originally issued with, which
-        # silently skips on every automated renewal attempt. Must never go
-        # through Anubis -- certbot's own validator doesn't solve
-        # proof-of-work challenges.
-        location ^~ /.well-known/acme-challenge/ {
-            root /var/www/certbot;
-        }
+        # No https redirect and no /.well-known/acme-challenge/ here any
+        # more: Caddy redirects plain HTTP to HTTPS and answers ACME
+        # challenges itself, before a request ever reaches this block.
 
-        # Two sequential ifs, evaluated in order: the acme-challenge path
-        # must never hit the https redirect below (nginx runs server-level
-        # ifs before location matching, so the redirect would otherwise fire
-        # first on every plain-HTTP validation request from Let's Encrypt).
-        if ($request_uri ~ ^/\.well-known/acme-challenge/) {
-            break;
-        }
-
-        if ($scheme != "https") {
-            return 301 https://$host$request_uri;
-        }
-
-        # Everything else -- the actual site -- goes through Anubis first.
-        # Headers per Anubis's own documented nginx recipe (X-Real-IP is
-        # what Anubis uses to identify a client; X-TLS-SNI-Name/
-        # X-Http-Version feed its risk signals).
+        # Everything goes through Anubis first. Headers per Anubis's own
+        # documented nginx recipe (X-Real-IP is what Anubis uses to
+        # identify a client; X-TLS-SNI-Name/X-Http-Version feed its risk
+        # signals). TLS and the client's HTTP version are now seen by Caddy,
+        # not here, so those two are relayed from the headers Caddy sets
+        # (edge/Caddyfile) instead of nginx's own $ssl_server_name /
+        # $server_protocol, which would now always be empty / HTTP/1.1.
         location / {
             set $anubis_upstream anubis;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-            proxy_set_header X-Forwarded-Proto $scheme;
-            proxy_set_header X-Http-Version $server_protocol;
-            proxy_set_header X-TLS-SNI-Name $ssl_server_name;
+            proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+            proxy_set_header X-Http-Version $http_x_http_version;
+            proxy_set_header X-TLS-SNI-Name $http_x_tls_sni_name;
             # Anubis overwrites Host with its own TARGET's host:port
             # (reverseproxy:8081) when it forwards a passed request on --
             # confirmed live in testing, and undocumented as such (only

@@ -72,27 +72,25 @@ for container in "$API_CONTAINER" "$FRONT_CONTAINER"; do
   fi
 done
 
-# https + -k, not plain http: nginx.conf.prod redirects any non-https
-# request to https (301) -- see scripts/deploy-dblp-dump.sh's identical
-# note. -k skips cert verification since this is loopback traffic on the
-# box itself.
+# https://rankme.fr pinned to 127.0.0.1: see scripts/deploy-dblp-dump.sh's
+# identical note (the edge proxy routes by host name).
 echo "==> Smoke-testing the live deployment"
 
-status_body="$(ssh "$SSH_HOST" "curl -sk https://localhost/api/dblp/status")"
+status_body="$(ssh "$SSH_HOST" "curl -sk --resolve rankme.fr:443:127.0.0.1 https://rankme.fr/api/dblp/status")"
 echo "  /api/dblp/status: $status_body"
 case "$status_body" in
   *'"ready":true'*) ;;
   *) echo "DBLP status not ready after deploy" >&2; exit 1 ;;
 esac
 
-front_code="$(ssh "$SSH_HOST" "curl -sk -o /dev/null -w '%{http_code}' https://localhost/")"
+front_code="$(ssh "$SSH_HOST" "curl -sk --resolve rankme.fr:443:127.0.0.1 -o /dev/null -w '%{http_code}' https://rankme.fr/")"
 echo "  / (front): HTTP $front_code"
 if [ "$front_code" != "200" ]; then
   echo "Front did not return 200" >&2
   exit 1
 fi
 
-search_body="$(ssh "$SSH_HOST" "curl -sk 'https://localhost/api/dblp/search/reveillere'")"
+search_body="$(ssh "$SSH_HOST" "curl -sk --resolve rankme.fr:443:127.0.0.1 'https://rankme.fr/api/dblp/search/reveillere'")"
 echo "  /api/dblp/search/reveillere: $search_body"
 case "$search_body" in
   '['*']'*) ;;

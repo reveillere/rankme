@@ -61,7 +61,7 @@ if ! [[ "$REMOTE_MD5" =~ ^[0-9a-f]{32}$ ]]; then
   log "==> Dagstuhl still has no ${SNAPSHOT_ID} dump on the last scheduled day ($MD5_URL): the site keeps last month's data." >&2
   exit 1
 fi
-SERVED_MD5="$(curl -sk --max-time 30 https://localhost/api/dblp/status | grep -o '"version":"[0-9a-f]*"' | cut -d'"' -f4 || true)"
+SERVED_MD5="$(curl -sk --max-time 30 --resolve rankme.fr:443:127.0.0.1 https://rankme.fr/api/dblp/status | grep -o '"version":"[0-9a-f]*"' | cut -d'"' -f4 || true)"
 if [ "$REMOTE_MD5" = "$SERVED_MD5" ]; then
   log "==> The ${SNAPSHOT_ID} dump ($REMOTE_MD5) is already imported; nothing to do."
   exit 0
@@ -104,21 +104,21 @@ if [ -z "$ADMIN_TOKEN" ]; then
   exit 1
 fi
 
-# https + -k, not plain http: nginx.conf.prod redirects any non-https
-# request to https (301, see its `if ($scheme != "https")` block) -- a
-# plain http:// call here got back that redirect page, not the actual API
-# response, silently (curl treats a 301 as success). -k skips cert
-# verification because the cert is issued for rankme.fr, not the
-# `localhost` name curl sends as Host/SNI here -- fine since this is
-# loopback traffic on the box itself, not going out over the network.
+# https://rankme.fr pinned to 127.0.0.1 with --resolve, not plain
+# http://localhost: the edge proxy (Caddy, edge/Caddyfile) owns 443 and
+# routes by host name, so the request must carry rankme.fr as Host/SNI to
+# reach rankme at all, and plain http would only get Caddy's redirect to
+# https back (curl treats that as success, silently). --resolve keeps the
+# traffic on the loopback instead of going out through public DNS. -k is
+# a safety net only: the certificate does match rankme.fr.
 log "==> Triggering the import (POST /api/admin/venues -- extractVenues fetches this month's Dagstuhl dump itself)"
-curl -sk 'https://localhost/api/admin/venues' -H "X-Admin-Token: $ADMIN_TOKEN"
+curl -sk --resolve rankme.fr:443:127.0.0.1 'https://rankme.fr/api/admin/venues' -H "X-Admin-Token: $ADMIN_TOKEN"
 echo
 
 log "==> Polling /api/dblp/status (every ${POLL_INTERVAL_S}s, up to ${POLL_TIMEOUT_S}s)"
 elapsed=0
 while [ "$elapsed" -lt "$POLL_TIMEOUT_S" ]; do
-  body="$(curl -sk https://localhost/api/dblp/status)"
+  body="$(curl -sk --resolve rankme.fr:443:127.0.0.1 https://rankme.fr/api/dblp/status)"
   log "  $body"
   case "$body" in
     *'"ready":true'*)
