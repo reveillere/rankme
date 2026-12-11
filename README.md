@@ -10,7 +10,7 @@ Five services, run with Docker Compose:
 
 | Service        | What it is                                              |
 |----------------|-----------------------------------------------------------|
-| `reverseproxy` | nginx — TLS termination in prod, routes `/` to `front` and `/api/` to `api` |
+| `reverseproxy` | nginx — routes `/` to `front` and `/api/` to `api` (through Anubis in prod); TLS is terminated in front of it by the edge proxy (`edge/`) |
 | `front`        | React (Vite) SPA — author search, publication list, stats/filters |
 | `api`          | Express — fetches/caches DBLP, HAL, CORE and SJR data, computes ranks |
 | `mongo`        | Durable store: CORE/SJR rank tables and DBLP venue-name lookups |
@@ -71,7 +71,7 @@ For ongoing backups (not a one-off dump), `scripts/backup-mongo.sh` wraps `mongo
 ./deploy.sh
 ```
 
-Issues a Let's Encrypt certificate for `rankme.fr` (first run only — subsequent deploys should skip the `certbot` line and just rebuild), then brings up `docker-compose.prod.yml`. Prod expects a real TLS cert to already exist at `/etc/letsencrypt/live/rankme.fr/` on the host (bind-mounted read-only into `reverseproxy`) and only publishes port `443` — `mongo`/`redis` are not reachable outside the Docker network.
+Creates the shared `edge` docker network, brings up `docker-compose.prod.yml`, then the edge proxy (`edge/`, Caddy). Caddy is the only container that publishes ports (80/443) and it obtains and renews the TLS certificates itself; rankme's `reverseproxy` is reached on the `edge` network only. `mongo`/`redis` are not reachable outside the Docker network. Hosting another site on the same server: see [`edge/README.md`](edge/README.md).
 
 ## Environment
 

@@ -150,7 +150,7 @@ services:
       - ./anubis/botPolicy.yaml.template:/template/botPolicy.yaml.template:ro
       - anubis-policy-shared:/shared
 
-  # Sits between the reverseproxy's TLS-terminating front door and its
+  # Sits between the reverseproxy's front door (behind the edge proxy) and its
   # actual site routing (see reverse-proxy/nginx.conf.prod's own comment
   # for the full topology and why this was added 2026-09-15). Challenges
   # anything that looks like a plain browser but isn't a known-good crawler
@@ -190,6 +190,12 @@ services:
           memory: 192M
           cpus: "0.5"
 
+  # rankme's own nginx: no longer publishes 80/443 or holds any TLS cert
+  # (since 2026-12). The edge proxy (edge/docker-compose.yml, Caddy) owns
+  # the public ports and certs for every site on this box and reaches this
+  # container on the shared external `edge` network under the alias
+  # `rankme-proxy` -- see edge/README.md. Create that network once with
+  # `docker network create edge` before the first `up`.
   reverseproxy:
     <<: *common-service
     build:
@@ -201,19 +207,13 @@ services:
       - anubis
     volumes:
       - ./reverse-proxy/log:/var/log/nginx
-      - type: bind
-        source: "/etc/letsencrypt"
-        target: "/etc/letsencrypt"
-        read_only: true
-      - type: bind
-        source: "./certbot-webroot"
-        target: "/var/www/certbot"
-        read_only: true
-    ports:
-      - 80:80
-      - 443:443
+    networks:
+      default:
+      edge:
+        aliases:
+          - rankme-proxy
     healthcheck:
-      test: ["CMD", "wget", "--no-check-certificate", "-q", "-O", "/dev/null", "https://127.0.0.1:443/"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -225,9 +225,15 @@ services:
           cpus: "0.5"
 
 
-
 volumes:
   db-data:
   redis-data:
   api-data:
   anubis-policy-shared:
+
+networks:
+  default:
+  # Shared with the edge proxy (edge/docker-compose.yml). External so that
+  # neither project owns it and either can be recreated on its own.
+  edge:
+    external: true

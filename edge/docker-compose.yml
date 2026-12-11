@@ -1,0 +1,54 @@
+# Edge proxy for every site hosted on this server (rankme.fr,
+# elio.reveillere.fr, ...). The only container that publishes 80/443 and
+# the only place TLS certificates live: Caddy obtains and renews them by
+# itself (Let's Encrypt), so there is no certbot or nginx reload to manage.
+# Each site is either a static folder served by Caddy itself or another
+# compose project joined to the shared `edge` network, without any
+# published port of its own. See edge/README.md.
+#
+#   docker network create edge          # once
+#   cd edge && docker compose up -d     # start / apply compose changes
+#   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+#                                       # apply Caddyfile changes, no downtime
+name: edge
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: always
+    ports:
+      # Overridable only to test a new setup next to the live one (see
+      # README.md); in production both stay at their defaults.
+      - "${EDGE_HTTP_PORT:-80}:80"
+      - "${EDGE_HTTPS_PORT:-443}:443"
+      - "${EDGE_HTTPS_PORT:-443}:443/udp" # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Static sites, one sub-folder per site, deployed with rsync and
+      # never committed. Changes are picked up without any restart.
+      - ${SITES_DIR:-/home/ubuntu/sites}:/srv:ro
+      # Certificates and ACME account: must persist, or every restart
+      # would re-issue certificates and hit Let's Encrypt rate limits.
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - edge
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.5"
+
+volumes:
+  caddy-data:
+  caddy-config:
+
+networks:
+  edge:
+    external: true

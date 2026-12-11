@@ -1,0 +1,48 @@
+# One block per site. Caddy gets a certificate for every name listed here
+# and redirects HTTP to HTTPS on its own. The DNS record of a name must
+# point to this server before the name is added, or issuance fails (and
+# is retried with backoff). Apply changes without downtime:
+#   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+
+# rankme: everything goes to rankme's own nginx (reverse-proxy/
+# nginx.conf.prod), which then sends it through Anubis. Security headers
+# (CSP, HSTS...) are set there, not here.
+rankme.fr, www.rankme.fr {
+	reverse_proxy rankme-proxy:80 {
+		# Caddy sets X-Forwarded-For (real client IP, client-supplied
+		# values discarded), X-Forwarded-Proto and X-Forwarded-Host
+		# itself. These two feed Anubis's risk signals, which nginx used
+		# to read from its own TLS connection before Caddy took that over.
+		header_up X-Http-Version {http.request.proto}
+		header_up X-TLS-SNI-Name {http.request.tls.server_name}
+		# /api/dblp/author-stream/* streams its response: send each chunk
+		# as it comes (nginx had proxy_buffering off for the same reason).
+		flush_interval -1
+	}
+}
+
+# elio: static PWA, files in ${SITES_DIR}/elio on the host.
+elio.reveillere.fr {
+	root * /srv/elio
+	encode zstd gzip
+
+	header Strict-Transport-Security "max-age=31536000"
+	header X-Content-Type-Options "nosniff"
+
+	# Pages, the manifest and the service worker must always be
+	# revalidated, or users keep an old version of the app: no-cache by
+	# default (SPA routes served from index.html included), a short cache
+	# only for static assets. Raise it if asset file names carry a hash.
+	@asset {
+		path *.js *.css *.png *.jpg *.jpeg *.svg *.webp *.ico *.woff2
+		not path /sw.js /service-worker.js
+	}
+	header ?Cache-Control "no-cache"
+	header @asset Cache-Control "public, max-age=3600"
+	@manifest path *.webmanifest
+	header @manifest Content-Type "application/manifest+json"
+
+	# Single-page app: unknown paths fall back to index.html.
+	try_files {path} {path}/ /index.html
+	file_server
+}
