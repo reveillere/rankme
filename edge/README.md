@@ -28,7 +28,7 @@ cd ~/rankme/edge && docker compose up -d
    `/home/ubuntu/sites`), e.g. `rsync -av --delete dist/ vps:sites/<name>/`.
    Application: its own compose project with no `ports:`, joined to the
    `edge` network (`networks: { edge: { external: true } }`), with
-   memory limits (this server has ~3.7 GB of RAM and rankme uses most of it).
+   memory limits (`deploy.resources.limits`), like every rankme service.
 3. Add a block to `Caddyfile`, then reload without downtime:
    `docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`
 
