@@ -21,6 +21,12 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # sax 2 drops createStream() (Node streams), which the DBLP import in
+      # src/admin.js is built on. Migrating needs a test on a real dump.
+      # Remove once that migration is done.
+      - dependency-name: sax
+        versions: [">=2.0.0"]
     groups:
       minor-and-patch:
         update-types: [minor, patch]
