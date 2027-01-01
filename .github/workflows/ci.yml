@@ -69,7 +69,7 @@ jobs:
           --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok'"
           --health-interval 5s --health-timeout 5s --health-retries 10
       redis:
-        image: redis:7.4-alpine
+        image: redis:8.12-alpine
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping"
