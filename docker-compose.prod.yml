@@ -141,7 +141,7 @@ services:
   # config file. The template itself has no real secret in it and is safe
   # to commit; only the rendered copy (in the volume, never in git) does.
   policy-writer:
-    image: alpine:3.20
+    image: alpine:3.25
     command: >
       sh -c "sed \"s/__RANKME_BYPASS_KEY__/$${RANKME_BYPASS_KEY:?RANKME_BYPASS_KEY must be set in .env}/\" /template/botPolicy.yaml.template > /shared/botPolicy.yaml && echo written"
     environment:

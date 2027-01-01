@@ -50,3 +50,13 @@ updates:
     directory: /
     schedule:
       interval: weekly
+
+  # Images pinned directly in the compose files (monitoring stack,
+  # policy-writer, redis, mongo, anubis), which the docker entries above
+  # do not see since they only read Dockerfiles.
+  - package-ecosystem: docker-compose
+    directories:
+      - /
+      - /monitoring
+    schedule:
+      interval: weekly
