@@ -14,11 +14,15 @@ scrape_configs:
     # container-to-container scrape never goes through.
     #
     # /admin/metrics is behind requireAdminToken (see admin.js) --
-    # bearer_token_file points at a file populated from the host's own
+    # credentials_file points at a file populated from the host's own
     # ADMIN_TOKEN by the token-writer init container (see
     # docker-compose.monitoring.yml) rather than duplicating the secret
-    # into this checked-in file.
-    bearer_token_file: /etc/prometheus/secrets/admin-token
+    # into this checked-in file. `authorization` (type Bearer by default)
+    # replaces the old top-level bearer_token_file, deprecated since 2.x and
+    # no longer documented in 3.x; both 2.55 and 3.x accept this form, so
+    # rolling back to 2.55 needs no config change.
+    authorization:
+      credentials_file: /etc/prometheus/secrets/admin-token
     metrics_path: /admin/metrics
     static_configs:
       - targets: ['api:80']

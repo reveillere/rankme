@@ -125,7 +125,11 @@ services:
           cpus: "0.3"
 
   prometheus:
-    image: prom/prometheus:v2.55.1
+    # 2.55 -> 3.x on 2027-01-01. 3.x writes a TSDB that only 2.55+ can
+    # read, so v2.55.1 is the rollback target: switching this tag back
+    # keeps the data (checked both ways on a copy before the upgrade).
+    # 3.x also sets GOMEMLIMIT from the memory limit below on its own.
+    image: prom/prometheus:v3.17.0
     restart: always
     depends_on:
       token-writer:
