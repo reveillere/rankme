@@ -53,7 +53,9 @@ services:
 
   redis:
     <<: *common-service
-    image: redis:7.4-alpine
+    # Redis 8 writes RDB format 17, which 7.x refuses to load: to roll back,
+    # move /data/dump.rdb aside first (it only holds cache entries).
+    image: redis:8.12-alpine
     volumes:
       - redis-data:/data
       - ./redis.conf:/usr/local/etc/redis/redis.conf
