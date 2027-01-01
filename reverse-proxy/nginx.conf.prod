@@ -137,6 +137,16 @@ http {
         listen 8081;
         server_name localhost;
 
+        # Redirects nginx builds itself (e.g. the automatic 301 that
+        # `location ^~ /grafana/` sends for a bare "/grafana") would
+        # otherwise be absolute, using this hop's scheme and port:
+        # http://rankme.fr:8081/grafana/, a port nobody outside can reach,
+        # so the browser was left on Anubis's page after passing the
+        # challenge (2027-01-01). Relative Locations keep the visitor on
+        # the public https origin. Only affects nginx-generated redirects,
+        # not ones proxied from front/api/grafana.
+        absolute_redirect off;
+
         # Anubis has already resolved the real client IP into X-Real-IP by
         # the time a request reaches here (see its own caveats-xff docs) --
         # $remote_addr at this hop is just the anubis container itself, so
