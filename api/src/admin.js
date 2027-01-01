@@ -5,7 +5,6 @@ import gunzip from 'gunzip-maybe';
 import { createWriteStream, statSync, createReadStream } from 'fs';
 import { writeFile, readFile, mkdir, stat, unlink } from 'fs/promises';
 import sax from 'sax';
-import { v4 as uuidv4 } from 'uuid';
 import { getClient } from './db.js';
 import { tokenizeName } from './dblpLocal.js';
 import * as cache from './cache.js';
@@ -217,7 +216,7 @@ function wireRecordParser(parser, onRecord) {
     let currentObject = {};
     let lastNodeName = null;
 
-    parser.on('opentag', (node) => {
+    parser.onopentag = (node) => {
         if (DBLP_NODE_TYPES.includes(node.name)) {
             currentNode = node.name;
             currentObject = {
@@ -263,9 +262,9 @@ function wireRecordParser(parser, onRecord) {
                 currentObject[lastNodeName] = '';
             }
         }
-    });
+    };
 
-    parser.on('text', (text) => {
+    parser.ontext = (text) => {
         if (!lastNodeName || !currentObject.hasOwnProperty(lastNodeName)) return;
         const value = currentObject[lastNodeName];
         if (Array.isArray(value)) {
@@ -273,16 +272,16 @@ function wireRecordParser(parser, onRecord) {
         } else {
             currentObject[lastNodeName] += text.trim();
         }
-    });
+    };
 
-    parser.on('closetag', (nodeName) => {
+    parser.onclosetag = (nodeName) => {
         if (DBLP_NODE_TYPES.includes(nodeName) && currentNode === nodeName) {
             currentObject._id = currentObject.key;
             onRecord(currentNode, currentObject);
             currentNode = null;
             currentObject = {};
         }
-    });
+    };
 }
 
 // Streams `filePath` through the shared record parser (wireRecordParser)
@@ -300,8 +299,8 @@ function wireRecordParser(parser, onRecord) {
 // makes applyIncrementalUpdate cheap despite still having to read the
 // whole file (dblp doesn't publish a smaller delta -- see its own
 // comment).
-async function streamDblpRecords(filePath, { keep = () => true, flush }) {
-    const parser = sax.createStream(true);
+export async function streamDblpRecords(filePath, { keep = () => true, flush }) {
+    const parser = sax.parser(true);
     const fileStream = createReadStream(filePath);
     const totalSize = statSync(filePath).size;
     let readSize = 0;
@@ -340,70 +339,52 @@ async function streamDblpRecords(filePath, { keep = () => true, flush }) {
         return promise;
     };
 
-    return new Promise((resolve, reject) => {
-        wireRecordParser(parser, (nodeType, doc) => {
-            if (!keep(nodeType, doc)) return;
-            queues[nodeType].push(doc);
-            if (queues[nodeType].length >= BATCH_SIZE) {
-                drainQueue(nodeType); // fire-and-forget; see the for-await loop for the actual backpressure cap
-            }
-        });
-
-        // Registered up front (wireRecordParser adds its own listeners
-        // synchronously above; this needs to be in place before the
-        // for-await loop below suspends on its first chunk) -- an
-        // unhandled 'error' on an EventEmitter throws synchronously and
-        // crashes the whole process (sax's own parse errors: malformed
-        // XML, an encoding mismatch like the one this function otherwise
-        // avoids).
-        parser.on('error', (error) => {
-            console.error('XML parse error:', error.message);
-            reject(error);
-        });
-
-        // dblp's dump declares (and actually is) ISO-8859-1, not UTF-8 --
-        // feeding it raw Buffer chunks makes sax decode them as UTF-8 by
-        // default (Buffer#toString()'s own default), which both mangles
-        // every accented character and trips sax's strict-mode check that
-        // the declared encoding matches what it's reading. ISO-8859-1 is
-        // one byte per character, so decoding chunk-by-chunk independently
-        // -- unlike UTF-8 -- can never split a character across a chunk
-        // boundary.
-        const decoder = new TextDecoder('iso-8859-1');
-        let firstChunk = true;
-
-        (async () => {
-            try {
-                // for-await gives real backpressure: the underlying stream
-                // won't read the next chunk until this loop body's promise
-                // resolves, so `await`ing the drain here directly pauses
-                // reading whenever writes fall behind parsing.
-                for await (const chunk of fileStream) {
-                    readSize += chunk.length;
-                    pp(readSize, totalSize);
-                    let text = decoder.decode(chunk, { stream: true });
-                    if (firstChunk) {
-                        // Now that the bytes have actually been transcoded
-                        // to UTF-8 (JS strings are UTF-16, and sax's stream
-                        // write() encodes a string argument as UTF-8), the
-                        // declaration needs to match.
-                        text = text.replace(/encoding=["']ISO-8859-1["']/i, 'encoding="UTF-8"');
-                        firstChunk = false;
-                    }
-                    parser.write(text);
-                    if (totalQueued() > MAX_QUEUED) {
-                        await Promise.all(DBLP_NODE_TYPES.map((nodeType) => drainQueue(nodeType)));
-                    }
-                }
-                await Promise.all(DBLP_NODE_TYPES.map((nodeType) => drainQueue(nodeType)));
-                console.log('\nProcessing completed!');
-                resolve();
-            } catch (error) {
-                console.error('Error reading the file:', error.message);
-                reject(error);
-            }
-        })();
+    wireRecordParser(parser, (nodeType, doc) => {
+        if (!keep(nodeType, doc)) return;
+        queues[nodeType].push(doc);
+        if (queues[nodeType].length >= BATCH_SIZE) {
+            drainQueue(nodeType); // fire-and-forget; see the for-await loop for the actual backpressure cap
+        }
     });
+
+    // sax's own parse errors (malformed XML, an encoding mismatch). With an
+    // onerror handler sax reports the error instead of throwing; this one
+    // just records it so the loop below stops and rejects instead of
+    // writing on into a parser that has already failed.
+    let parseError = null;
+    parser.onerror = (error) => {
+        parseError ??= error;
+    };
+    const throwIfParseError = () => {
+        if (parseError) {
+            console.error('XML parse error:', parseError.message);
+            throw parseError;
+        }
+    };
+
+    // dblp's dump declares (and actually is) ISO-8859-1, not UTF-8. sax 2
+    // decodes raw bytes with the encoding the XML declaration names, so
+    // chunks go in as Buffers, undecoded. (sax 1 always read bytes as
+    // UTF-8, which is why this used to transcode them itself and rewrite
+    // the declaration.)
+    //
+    // for-await gives real backpressure: the underlying stream won't read
+    // the next chunk until this loop body's promise resolves, so
+    // `await`ing the drain here directly pauses reading whenever writes
+    // fall behind parsing.
+    for await (const chunk of fileStream) {
+        readSize += chunk.length;
+        pp(readSize, totalSize);
+        parser.write(chunk);
+        throwIfParseError();
+        if (totalQueued() > MAX_QUEUED) {
+            await Promise.all(DBLP_NODE_TYPES.map((nodeType) => drainQueue(nodeType)));
+        }
+    }
+    parser.close();
+    throwIfParseError();
+    await Promise.all(DBLP_NODE_TYPES.map((nodeType) => drainQueue(nodeType)));
+    console.log('\nProcessing completed!');
 }
 
 // Full rebuild: drops every DBLP collection, then reinserts every record
@@ -1112,134 +1093,3 @@ export async function controllerPrometheusMetrics(req, res) {
         res.status(500).send(`# error generating metrics: ${escapeLabelValue(error.message)}\n`);
     }
 }
-
-
-
-
-
-// *******************************************************************************************************
-// *******************************************************************************************************
-
-
-
-const processXMLbis = async (filePath) => {
-    const client = await getClient();
-    await client.connect();
-    const db = client.db("test");
-
-    const parser = sax.createStream(true);
-    const fileStream = createReadStream(filePath);
-    const totalSize = statSync(filePath).size;
-    let readSize = 0;
-    let currentNode = null;
-    let currentObject = {};
-    let lastNodeName = null;
-    const validNodes = ['article', 'inproceedings', 'proceedings', 'book', 'incollection', 'phdthesis', 'mastersthesis', 'www', 'person', 'data'];
-    const pp = printProgress('Copying to DB');
-
-    console.log('Processing started, remove all previous data...');
-
-    for (let nodeType of validNodes) {
-        const collection = db.collection(nodeType);
-        await collection.deleteMany({});
-    }
-    console.log('Previous data removed!');
-
-    // Création des files d'attente pour chaque type de nœud
-    const queues = validNodes.reduce((acc, nodeName) => {
-        acc[nodeName] = [];
-        return acc;
-    }, {});
-
-    const processingQueues = new Set();
-
-    const insertBatch = async (collectionName, batch) => {
-        const collection = db.collection(collectionName);
-        await collection.insertMany(batch);
-    };
-
-    const processInsertionQueue = async (nodeType) => {
-        if (processingQueues.has(nodeType)) {
-            return;
-        }
-        processingQueues.add(nodeType);
-
-        const queue = queues[nodeType];
-        while (queue.length > BATCH_SIZE) {
-            const batch = queue.splice(0, BATCH_SIZE);
-            console.log("batch : ", batch)
-            await insertBatch(nodeType, batch);
-        }
-
-        processingQueues.delete(nodeType);
-    };
-
-    return new Promise(async (resolve, reject) => {
-        parser.on('opentag', (node) => {
-            if (validNodes.includes(node.name)) {
-                console.log("node.name : ", node.name);
-                currentNode = node.name;
-                currentObject = {
-                    _id: uuidv4()
-                };
-            } else if (currentNode) {
-                lastNodeName = node.name;
-                currentObject[lastNodeName] = '';
-            }
-        });
-
-        parser.on('text', (text) => {
-            if (lastNodeName && currentObject.hasOwnProperty(lastNodeName)) {
-                currentObject[lastNodeName] += text.trim();
-            }
-        });
-
-        parser.on('closetag', (nodeName) => {
-            if (validNodes.includes(nodeName) && currentNode === nodeName) {
-                console.log('close tag : ', nodeName);
-                console.log(currentObject);
-                queues[currentNode].push(currentObject);
-
-                if (queues[currentNode].length >= BATCH_SIZE) {
-                    processInsertionQueue(currentNode);
-                }
-
-                currentNode = null;
-                currentObject = {};
-            }
-        });
-
-        fileStream.on('data', (chunk) => {
-            readSize += chunk.length;
-            pp(readSize, totalSize);
-            parser.write(chunk);
-        });
-
-        fileStream.on('end', async () => {
-            for (let nodeType of validNodes) {
-                if (queues[nodeType].length > 0) {
-                    await processInsertionQueue(nodeType);
-                }
-            }
-            console.log('\nProcessing completed!');
-            // Not closed here -- see the identical note in venueLookup:
-            // getClient() hands out one shared client for the whole process.
-            resolve();
-        });
-
-        fileStream.on('error', (error) => {
-            console.error('Error reading the file:', error.message);
-            reject(error);
-        });
-    });
-};
-
-export async function test() {
-    try {
-        const path = "./dblp_mini.xml";
-        await processXMLbis(path);
-    } catch (error) {
-        console.error('Error:', error.message);
-    }
-}
-
