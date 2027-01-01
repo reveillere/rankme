@@ -156,7 +156,13 @@ services:
           cpus: "0.5"
 
   grafana:
-    image: grafana/grafana:11.2.0
+    # 11.2 -> 13.x on 2027-01-01. 13.x migrates dashboards/folders into
+    # its new "unified storage" on first start, and 12.x rewrites the
+    # annotation table: neither is undone by going back to 11.2, so the
+    # rollback is "restore the grafana-data backup taken before the
+    # upgrade, then switch this tag back" (11.2 reads the restored copy
+    # fine -- checked on a copy, see the PR for the commands).
+    image: grafana/grafana:13.4.1
     restart: always
     depends_on:
       - prometheus
@@ -171,6 +177,11 @@ services:
   #     # missing .env entry is obvious on first login rather than silently
   #     # deploying with a value nobody chose.
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+  #     # 12.x+ tries at every start to download and install a set of
+  #     # "preinstalled" plugins from grafana.com into grafana-data (cloudwatch,
+  #     # elasticsearch, influxdb, ...). None is used here (Prometheus is built
+  #     # in) and each one costs disk + RAM, so turn that off.
+      - GF_PLUGINS_PREINSTALL_DISABLED=true
     volumes:
       - grafana-data:/var/lib/grafana
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
@@ -182,7 +193,11 @@ services:
           # its working set did not fit, so the kernel kept evicting and
           # re-reading its pages (~215MB/s of disk reads for 45h), which
           # made SQLite writes time out ("database is locked") and the UI hang.
-          memory: 256M
+          # Bumped again to 384M on 2027-01-01 for 13.x: its binary is 2x
+          # bigger (~500MB) and its idle anon memory ~220MB (11.2: ~50MB).
+          # At 256M it went back to the same page thrashing (~14k major
+          # faults/min); at 384M, ~1/min.
+          memory: 384M
           cpus: "0.5"
 
 volumes:
