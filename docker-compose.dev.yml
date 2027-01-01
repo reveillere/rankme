@@ -67,7 +67,7 @@ services:
 
   mongo:
     <<: *common-service
-    image: mongo:8.2
+    image: mongo:9.0
     volumes:
       - ./db-dump:/data/db-dump
       - db-data:/data/db
